@@ -696,6 +696,7 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
         # a headless company name is typed deliberately, so there is nothing to link and nothing is refused;
         # the near-miss warning above still applies.
         started = start_review(company, proposal, date_str=date_str)
+        state_exists = True   # this run created it, so every later write must still find it (CG623-14)
         prior_review_date = started["prior_review_date"]
         if prior_review_date is None:
             print(
@@ -955,8 +956,9 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
     # and nothing is saved (issue #599).
     write_state(company, proposal, deal_type=deal_type, date_str=date_str,
                 merge_inputs=explicit_risk_inputs, expect_inputs=relied_on_risk_inputs,
-                # A resumed same-day review must still be there when it is written, whichever PD/LGD flags were given.
-                require_existing=bool(new_review and state_exists),
+                # A resumed (or just created) review must still be there when it is written, whichever mode and PD/LGD
+                # flags were given; a fresh deal with no record yet is created as before.
+                require_existing=state_exists,
                 financials=financials, ratios=ratios, collateral=collateral, **collateral_analysis_write,
                 financials_source=financials_source, financials_source_note=financials_source_note,
                 downside_case=downside_case, stress_assumptions=stress_assumptions_to_persist,
@@ -989,7 +991,7 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
     ), "Maker draft", 4000)
     steps_completed = _add_step(steps_completed, "draft")
     write_state(company, proposal, deal_type=deal_type, date_str=date_str, steps_completed=steps_completed,
-                financials_source=financials_source, model_provenance=model_provenance)
+                financials_source=financials_source, model_provenance=model_provenance, require_existing=True)
 
     deal_dir = os.path.dirname(state_path(company, proposal, date_str=date_str))
     os.makedirs(deal_dir, exist_ok=True)
@@ -1020,7 +1022,7 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
         steps_completed = _add_step(steps_completed, "audit")
         append_review_trail(company, proposal, verdict=verdict, notes=notes,
                              deal_type=deal_type, steps_completed=steps_completed,
-                             date_str=date_str, model_provenance=model_provenance)
+                             date_str=date_str, model_provenance=model_provenance, require_existing=True)
 
         if verdict == "APPROVED":
             approved_draft = draft
@@ -1041,7 +1043,7 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
     if verdict != "APPROVED":
         write_state(company, proposal, deal_type=deal_type, review_verdict="REJECTED",
                     date_str=date_str, steps_completed=steps_completed,
-                    financials_source=financials_source, model_provenance=model_provenance)
+                    financials_source=financials_source, model_provenance=model_provenance, require_existing=True)
         print(f"[FAILED] No APPROVED draft after {max_iterations} review iteration(s). "
               "Exiting without export.")
         sys.exit(1)
@@ -1051,7 +1053,7 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
     steps_completed = _add_step(steps_completed, "export")
     write_state(company, proposal, deal_type=deal_type, date_str=date_str,
                 draft_path=os.path.join(output_dir, f"{company}_{proposal}_CAM.docx"),
-                steps_completed=steps_completed, model_provenance=model_provenance)
+                steps_completed=steps_completed, model_provenance=model_provenance, require_existing=True)
     print(f"Done! Files generated in {output_dir}")
 
 

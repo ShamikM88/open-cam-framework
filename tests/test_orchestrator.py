@@ -3549,6 +3549,93 @@ def test_a_resumed_review_removed_after_the_check_is_not_recreated_unlinked_with
     assert not list((project_root / "deals").rglob("state.json"))
 
 
+class _DeletingClient(MockClient):
+    """A MockClient that removes the deal folder just before answering call number `at` (1 = Maker, 2 = Checker)."""
+
+    def __init__(self, responses, folder, at):
+        super().__init__(responses)
+        self._folder, self._at, self.removed = folder, at, False
+
+    def _create(self, **kwargs):
+        if self.call_count + 1 == self._at and not self.removed:
+            import shutil
+            shutil.rmtree(self._folder)
+            self.removed = True
+        return super()._create(**kwargs)
+
+
+@pytest.mark.parametrize("delete_before_call", [1, 2], ids=["before-the-draft-checkpoint", "before-the-review-trail"])
+def test_a_deal_removed_after_the_first_checkpoint_is_not_recreated_by_a_later_write(
+        project_root, delete_before_call):
+    """CG623-14: every write after the first requires the record to still be there, the review-trail append included."""
+    write_state("Example Co", "Term Loan", inputs={"pd": "4.50%", "lgd": "LGD 6 (45%)", "experian_score": 41},
+                prior_review_date="2025-01-01")
+    state_file = next((project_root / "deals").rglob("state.json"))
+    client = _DeletingClient([_compliant_draft(), _approved_json()], state_file.parent, delete_before_call)
+
+    with pytest.raises(StateError, match="removed after it was found"):
+        run_pipeline("Example Co", "Term Loan", "4.50%", "LGD 6 (45%)", "corporate_credit", client=client)
+
+    assert client.removed
+    assert not list((project_root / "deals").rglob("state.json"))
+
+
+def test_a_default_resume_with_both_scores_given_refuses_when_the_deal_vanishes_before_the_first_checkpoint(
+        project_root, monkeypatch):
+    """CG623-14: the guard is not limited to --new-review; an ordinary resume with both flags explicit is covered."""
+    import shutil
+    import orchestrator
+
+    write_state("Example Co", "Term Loan", inputs={"pd": "4.50%", "lgd": "LGD 6 (45%)", "experian_score": 41})
+    state_file = next((project_root / "deals").rglob("state.json"))
+    real_isfile, real_resolve = orchestrator.os.path.isfile, orchestrator._resolve_pd_lgd_inputs
+    seen = {"armed": False, "removed": False}
+
+    def resolve_then_arm(*args, **kwargs):
+        result = real_resolve(*args, **kwargs)
+        seen["armed"] = True
+        return result
+
+    def isfile_then_remove(path):
+        result = real_isfile(path)
+        if seen["armed"] and not seen["removed"] and result and os.path.abspath(path) == os.path.abspath(state_file):
+            seen["removed"] = True
+            shutil.rmtree(state_file.parent)
+        return result
+
+    monkeypatch.setattr(orchestrator, "_resolve_pd_lgd_inputs", resolve_then_arm)
+    monkeypatch.setattr(orchestrator.os.path, "isfile", isfile_then_remove)
+
+    with pytest.raises(StateError, match="removed after it was found"):
+        run_pipeline("Example Co", "Term Loan", "4.50%", "LGD 6 (45%)", "corporate_credit",
+                     client=MockClient([_compliant_draft(), _approved_json()]))
+
+    monkeypatch.undo()
+    assert seen["removed"] and not list((project_root / "deals").rglob("state.json"))
+
+
+def test_a_review_created_by_start_review_that_vanishes_before_the_first_checkpoint_is_not_recreated(
+        project_root, monkeypatch):
+    """CG623-14: the record this run itself created must also still exist when the first checkpoint writes."""
+    import shutil
+    import orchestrator
+
+    write_state("Example Co", "Term Loan", inputs={"pd": "4.50%", "lgd": "LGD 6 (45%)"}, date_str="2025-01-01")
+    real_start = orchestrator.start_review
+
+    def start_then_delete(*args, **kwargs):
+        started = real_start(*args, **kwargs)
+        newest = max((project_root / "deals").rglob("state.json"), key=lambda f: f.stat().st_mtime)
+        shutil.rmtree(newest.parent)
+        return started
+
+    monkeypatch.setattr(orchestrator, "start_review", start_then_delete)
+
+    with pytest.raises(StateError, match="removed after it was found"):
+        run_pipeline("Example Co", "Term Loan", "4.50%", "LGD 6 (45%)", "corporate_credit", new_review=True,
+                     client=MockClient([_compliant_draft(), _approved_json()]))
+
+
 def test_run_pipeline_called_without_scores_uses_the_recorded_ones_and_never_saves_null(project_root):
     write_state("Example Co", "Term Loan", inputs={"pd": "4.50%", "lgd": "LGD 6 (45%)", "experian_score": 41})
     client = MockClient([_compliant_draft(), _approved_json()])

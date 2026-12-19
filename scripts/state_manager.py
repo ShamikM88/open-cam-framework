@@ -1881,7 +1881,8 @@ def _merge_and_write(
 
 def append_review_trail(
     company: str, proposal: str, verdict: str, notes: str | None = None, timestamp: str | None = None,
-    date_str: str | None = None, base_dir: str | os.PathLike[str] | None = None, **extra_fields: Any,
+    date_str: str | None = None, base_dir: str | os.PathLike[str] | None = None, require_existing: bool = False,
+    **extra_fields: Any,
 ) -> dict[str, Any]:
     """Append one entry to this deal's append-only `review_trail`, and set
     `review_verdict` to this iteration's verdict as a "latest verdict"
@@ -1900,6 +1901,9 @@ def append_review_trail(
     whether this is orchestrator.py's one-shot audit call or one loop of
     /assemble -> /review. Any `extra_fields` are merged in on the same
     write (e.g. `deal_type`, `steps_completed`), exactly like write_state().
+
+    `require_existing=True` refuses, under the same lock, when the state file is no longer there, so a run that
+    resumed or created a review never recreates it empty after it vanished (`InputsChangedError`; CG623-14).
 
     Returns the full state dict that was written.
     """
@@ -1921,6 +1925,9 @@ def append_review_trail(
     # read taken before either write happened, and the second write would
     # clobber the first's appended entry with its own stale-based list.
     with _FileLock(path):
+        if require_existing and not os.path.isfile(path):
+            raise InputsChangedError(
+                "the review being resumed was removed after it was found; nothing was written. Rerun the command.")
         existing = read_state(company, proposal, date_str=date_str, base_dir=base_dir, keys=("review_trail",)) or {}
         trail = list(existing.get("review_trail") or [])
         trail.append({

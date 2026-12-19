@@ -92,8 +92,15 @@ def number(value: Any, path: str, *, minimum: int | None = None) -> Fraction:
     return Fraction(str(value))
 
 
-def json_number(value: Fraction) -> int | float:
-    return int(value) if value.denominator == 1 else float(value)
+def json_number(value: Fraction, sink: set[str] | None = None, name: str = "") -> int | float:
+    """The JSON number for an exact amount. A total a binary float cannot hold exactly is stored rounded, so its `name`
+    is added to `sink` (the period's `rounded_figures`) instead of being rounded silently (CG628-17, CG628-18)."""
+    if value.denominator == 1:
+        return int(value)
+    number_ = float(value)
+    if sink is not None and Fraction(Decimal(repr(number_))) != value:
+        sink.add(name)
+    return number_
 
 
 def confirmed(value: Any, path: str) -> None:
@@ -255,7 +262,7 @@ def _declarations(request, inputs, raw, legal_names):
     return sides, caps
 
 
-def _apply_journals(request, sides, caps, raw):
+def _apply_journals(request, sides, caps, raw, rounded=None):
     applied, refused = [], []
     seen_journals, seen_loans = set(), set()
     used = defaultdict(Fraction)
@@ -319,8 +326,12 @@ def _apply_journals(request, sides, caps, raw):
         raw[lender][lend_line] -= amount
         raw[debtor][debt_line] -= amount
         applied.append({**j, "maturity_mismatch": mismatch,
-                        "lender_before": json_number(before_lend), "lender_after": json_number(raw[lender][lend_line]),
-                        "debtor_before": json_number(before_debt), "debtor_after": json_number(raw[debtor][debt_line])})
+                        "lender_before": json_number(before_lend, rounded, f"eliminations_applied.{j['journal_id']}.lender_before"),
+                        "lender_after": json_number(raw[lender][lend_line], rounded,
+                                                    f"eliminations_applied.{j['journal_id']}.lender_after"),
+                        "debtor_before": json_number(before_debt, rounded, f"eliminations_applied.{j['journal_id']}.debtor_before"),
+                        "debtor_after": json_number(raw[debtor][debt_line], rounded,
+                                                    f"eliminations_applied.{j['journal_id']}.debtor_after")})
     return applied, refused
 
 
@@ -380,7 +391,7 @@ def _ebitda_gate(answers, raw):
     return variant, None
 
 
-def _left_out_memo(request, participants, debt):
+def _left_out_memo(request, participants, debt, rounded=None):
     left_out = request["left_out"]
     if not isinstance(left_out, dict) or set(left_out) & participants:
         raise ValueError("left_out must be an object keyed by non-participant IDs")
@@ -439,7 +450,7 @@ def _left_out_memo(request, participants, debt):
         text(r["evidence"], "guarantee evidence")
         if r["amount"] not in (None, "unknown"):
             number(r["amount"], "guarantee amount", minimum=0)
-    return {"value": "unknown" if problem else json_number(debt + sum(covered.values())), "reason": problem}
+    return {"value": "unknown" if problem else json_number(debt + sum(covered.values()), rounded, "debt_memo.value"), "reason": problem}
 
 
 # A registered accounting basis and a declared framework are compared by family; values outside this table are not
@@ -484,7 +495,7 @@ class PeriodResult(TypedDict):
     ratios: dict[str, Any]
     withheld: dict[str, str]
     adjusted_raw: dict[str, int | float]
-    adjusted_raw_rounded: list[str]
+    rounded_figures: list[str]
     label: str
     limitations: list[str]
     metric_label: str | None
@@ -528,10 +539,12 @@ def calculate_period(period: str, request: dict[str, Any], inputs: dict[str, Any
         return {line: sum((r.get(line, Fraction()) for r in raw.values()), Fraction())
                 for line in sorted(set().union(*raw.values()))}
 
-    def printed(amounts):
-        return {line: json_number(value) for line, value in amounts.items()}
+    rounded: set[str] = set()
 
-    def evaluate(figures):
+    def printed(amounts):
+        return {line: json_number(value, rounded, f"adjusted_raw.{line}") for line, value in amounts.items()}
+
+    def evaluate(figures, label="financials"):
         # Exact arithmetic (maintainer decision on #472): the unchanged evaluator works in binary floating point, so
         # 0.1 - 0.3 + 0.2 would leave a tiny positive EBITDA instead of exact zero. Every amount is therefore scaled
         # by one common factor to a whole integer (a Python integer, exact at any size), evaluated, and the two money
@@ -550,20 +563,16 @@ def calculate_period(period: str, request: dict[str, Any], inputs: dict[str, Any
         for money in ("total_debt", "ebitda"):
             if financials.get(money) is not None:
                 exact_money[money] = Fraction(str(financials[money])) / scale
-                financials[money] = json_number(exact_money[money])
+                financials[money] = json_number(exact_money[money], rounded, f"{label}.{money}")
         return financials, result["ratios"][period], exact_money
 
     answers, perimeter_reason = _perimeter(request, raw)
     sides, caps = _declarations(request, inputs, raw, legal_names)
     before = combined()
-    debt_before = evaluate(before)[0]["total_debt"]
-    applied, refused = _apply_journals(request, sides, caps, raw)
+    debt_before = evaluate(before, "debt_before")[0]["total_debt"]
+    applied, refused = _apply_journals(request, sides, caps, raw, rounded)
     adjusted_exact = combined()
     adjusted = printed(adjusted_exact)
-    # A JSON number is a binary float: an exact decimal total it cannot hold is stored rounded, so the lines affected are
-    # named instead of being rounded silently (CG628-17). The evaluation itself stayed exact.
-    adjusted_rounded = sorted(line for line, value in adjusted_exact.items()
-                              if value.denominator != 1 and Fraction(Decimal(repr(float(value)))) != value)
     variant, ebitda_reason = _ebitda_gate(answers, raw)
     ebitda_reason = perimeter_reason or ebitda_reason
     negative_cash = sorted(key for key, lines in raw.items() if lines.get("cash", 0) < 0)
@@ -574,10 +583,10 @@ def calculate_period(period: str, request: dict[str, Any], inputs: dict[str, Any
     cash_ok = cash_attested and not negative_cash and not unavailable_cash
     restricted_exact = sum((number(a["restricted_cash_amount"], "restricted cash") for a in answers.values()),
                            Fraction())
-    restricted = json_number(restricted_exact)
+    restricted = json_number(restricted_exact, rounded, "cash.restricted")
     cash_exact = adjusted_exact.get("cash", Fraction())
     unrestricted_exact = cash_exact - restricted_exact if cash_ok else None
-    unrestricted = json_number(cash_exact - restricted_exact) if cash_ok else None
+    unrestricted = json_number(cash_exact - restricted_exact, rounded, "cash.unrestricted") if cash_ok else None
     interest_ok = all(a.get("no_intragroup_interest") is True for a in answers.values())
     ev_fin, ev_rat, ev_exact = evaluate(adjusted_exact)
     if variant or (cash_ok and restricted_exact):
@@ -627,25 +636,26 @@ def calculate_period(period: str, request: dict[str, Any], inputs: dict[str, Any
     table = []
     for key, values in raw.items():
         p_raw = dict(values)
-        figures, _, _ = evaluate(p_raw | ({"other_income": Fraction()} if variant else {}))
+        figures, _, _ = evaluate(p_raw | ({"other_income": Fraction()} if variant else {}), f"participant_table.{key}")
         table.append({"participant": key, "legal_entity": legal_names[key], "status": answers[key]["status"],
                       "ownership_pct": answers[key]["ownership_pct"], "total_debt": figures["total_debt"],
-                      "cash": None if key in unavailable_cash else json_number(p_raw.get("cash", Fraction())),
+                      "cash": None if key in unavailable_cash else json_number(p_raw.get("cash", Fraction()), rounded, f"participant_table.{key}.cash"),
                       "ebitda": None if ebitda_reason else figures["ebitda"]})
-    eliminated = json_number(sum((number(j["amount"], "eliminated principal") for j in applied), Fraction()))
+    eliminated = json_number(sum((number(j["amount"], "eliminated principal") for j in applied), Fraction()), rounded,
+                             "debt_eliminated")
     return {
         "financials": fin, "ratios": ratios, "withheld": withheld, "adjusted_raw": adjusted,
-        "adjusted_raw_rounded": adjusted_rounded,
         "label": LABEL, "limitations": list(LIMITATIONS), "metric_label": VARIANT_LABEL if variant else None,
         "participant_table": table, "eliminations_applied": applied, "refused_journals": refused,
         "debt_before": debt_before, "debt_eliminated": eliminated,
         "debt_eliminated_pct": eliminated / debt_before * 100 if debt_before > 0 else None,
-        "debt_lines": {k: {"before": json_number(before.get(k, Fraction())), "after": adjusted.get(k, 0)}
+        "debt_lines": {k: {"before": json_number(before.get(k, Fraction()), rounded, f"debt_lines.{k}.before"),
+                                "after": adjusted.get(k, 0)}
                        for k in DEBT_LINES},
-        "debt_memo": _left_out_memo(request, set(raw), debt_exact),
-        "cash": {"total": json_number(cash_exact) if cash_ok else None, "restricted": restricted,
+        "debt_memo": _left_out_memo(request, set(raw), debt_exact, rounded),
+        "cash": {"total": json_number(cash_exact, rounded, "cash.total") if cash_ok else None, "restricted": restricted,
                  "unrestricted": unrestricted},
-        "group_net_debt": json_number(debt_exact - unrestricted_exact) if cash_ok else None,
+        "group_net_debt": json_number(debt_exact - unrestricted_exact, rounded, "group_net_debt") if cash_ok else None,
         "attestations": answers, "left_out": request["left_out"], "skipped_chain_entities": request["skipped_chain_entities"],
-        "participant_guarantees": request["participant_guarantees"],
+        "participant_guarantees": request["participant_guarantees"], "rounded_figures": sorted(rounded),
     }

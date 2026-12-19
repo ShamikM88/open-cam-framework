@@ -347,7 +347,7 @@ def _entity_record_date_problem(value: object, path: str) -> str | None:
 # The credit-aggregation record's period labels mirror _GROUP_BASIS_PERIOD_KEYS (issue #472, B2a).
 _CREDIT_AGGREGATION_PERIOD_KEYS = _GROUP_BASIS_PERIOD_KEYS
 _AGGREGATION_COMPUTED_EXTRAS: dict[str, type | tuple[type, ...]] = {
-    "adjusted_raw": dict, "adjusted_raw_rounded": list, "eliminations_applied": list, "refused_journals": list, "participant_table": list,
+    "adjusted_raw": dict, "rounded_figures": list, "eliminations_applied": list, "refused_journals": list, "participant_table": list,
     "withheld": dict, "limitations": list, "label": str, "metric_label": (str, type(None)),
     "debt_before": (int, float), "debt_eliminated": (int, float), "debt_eliminated_pct": (int, float, type(None)),
     "debt_lines": dict, "debt_memo": dict, "cash": dict, "group_net_debt": (int, float, type(None)),
@@ -1957,6 +1957,12 @@ def export_reviewer_view(company: str, proposal: str, base_dir: str | os.PathLik
         raise StateShapeError(
             f"Cannot export the Reviewer view: no state.json exists at {source_path}; nothing was written.")
 
+    # A number the read would have rounded is refused here too: the reviewer view must never carry it rounded, or the
+    # private marker (CG628-19).
+    precision_problem = state.pop(NUMERIC_PRECISION_PROBLEM_KEY, None)
+    if precision_problem is not None:
+        raise StateShapeError(
+            f"Cannot export the Reviewer view: {precision_problem}. Correct the number; nothing was written.")
     validate_state(state, path=source_path)
     _check_schema_version_is_writable(state.get("schema_version", LEGACY_SCHEMA_VERSION), source_path)
 

@@ -126,3 +126,20 @@ def test_an_unrelated_write_cannot_persist_a_rounded_number_or_the_private_marke
         write_state(COMPANY, PROPOSAL, base_dir=tmp_path, note="unrelated")
 
     assert path.read_bytes() == before
+
+
+def test_the_reviewer_view_export_refuses_a_state_whose_number_would_be_rounded(tmp_path):
+    # CG628-19: export_reviewer_view reads with read_state, so it must fail closed on the private precision marker
+    # and write neither reviewer file, instead of copying the rounded number and the marker.
+    from state_manager import StateShapeError, export_reviewer_view
+    from test_credit_aggregation import COMPANY, PROPOSAL
+    file = seed(tmp_path)
+    calculate(tmp_path, file)
+    path = _state_file(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"amount": 20,', '"amount": 20.000000000000001,', 1), encoding="utf-8")
+
+    with pytest.raises(StateShapeError, match="exceeds the precision"):
+        export_reviewer_view(COMPANY, PROPOSAL, base_dir=tmp_path)
+
+    assert not (path.parent / "review_view").exists()

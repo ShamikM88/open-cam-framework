@@ -845,7 +845,7 @@ def test_the_scaled_amount_boundary_is_at_or_above_ten_to_the_300(tmp_path):
 
 def test_a_total_a_json_number_cannot_hold_exactly_is_named_not_rounded_silently(tmp_path):
     # CG628-17: 1.2345678901234567 + 0.00000000000000001 is exact as a decimal but not as a float; the stored figure is
-    # rounded, so the line is named in adjusted_raw_rounded while the evaluation stayed exact. A representable line is not.
+    # rounded, so the line is named in rounded_figures while the evaluation stayed exact. A representable line is not.
     file = seed(tmp_path)
     state = _read_full(tmp_path)
     state["entity_records"][O]["multi_period_financials"][P]["cash"] = 1.2345678901234567
@@ -853,11 +853,25 @@ def test_a_total_a_json_number_cannot_hold_exactly_is_named_not_rounded_silently
     _state_file(tmp_path).write_text(json.dumps(state), encoding="utf-8")
     calculate(tmp_path, file)
     c = _read_full(tmp_path)["credit_aggregation"][P]["computed"]
-    assert "cash" in c["adjusted_raw_rounded"]
-    assert "long_term_debt" not in c["adjusted_raw_rounded"]
+    assert "adjusted_raw.cash" in c["rounded_figures"] and "cash.total" in c["rounded_figures"]
+    assert "adjusted_raw.long_term_debt" not in c["rounded_figures"]
 
 
 def test_a_clean_period_names_no_rounded_line(tmp_path):
     file = seed(tmp_path)
     calculate(tmp_path, file)
-    assert _read_full(tmp_path)["credit_aggregation"][P]["computed"]["adjusted_raw_rounded"] == []
+    assert _read_full(tmp_path)["credit_aggregation"][P]["computed"]["rounded_figures"] == []
+
+
+def test_a_money_total_that_rounds_is_named_even_when_every_line_is_exact(tmp_path):
+    # CG628-18: 8999999999999990 + 0.1 on two separate debt lines: each line round-trips as a JSON number, the total
+    # 8999999999999990.1 does not, so the total debt figures are named while the individual lines are not.
+    file = seed(tmp_path)
+    state = _read_full(tmp_path)
+    lines = state["entity_records"][O]["multi_period_financials"][P]
+    lines["long_term_debt"], lines["current_debt"] = 8999999999999990, 0.1
+    _state_file(tmp_path).write_text(json.dumps(state), encoding="utf-8")
+    calculate(tmp_path, file)
+    named = _read_full(tmp_path)["credit_aggregation"][P]["computed"]["rounded_figures"]
+    assert "financials.total_debt" in named and "debt_before.total_debt" in named
+    assert not any(name.startswith("adjusted_raw.") for name in named if name.endswith("_debt"))

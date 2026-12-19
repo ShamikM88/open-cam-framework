@@ -2501,10 +2501,11 @@ def test_an_ordinary_id_with_surrounding_whitespace_or_a_zero_width_joiner_still
     Rule: R-POL-022
     """
     state = {
-        "collateral": [{"asset_id": "A-1"}, {"asset_id": " B 2 "}],
+        "collateral": [{"asset_id": "A-1"}, {"asset_id": " B 2 "}, {"asset_id": "A\u200d1"}],
         "security_package": [
             {"secures_asset_id": "A-1", "perfection_status": "Perfected", "ranking": "First"},
             {"secures_asset_id": " B 2 ", "perfection_status": "Perfected", "ranking": "First"},
+            {"secures_asset_id": "A\u200d1", "perfection_status": "Perfected", "ranking": "First"},
         ],
     }
 

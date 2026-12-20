@@ -3578,6 +3578,7 @@ def test_a_deal_removed_after_the_first_checkpoint_is_not_recreated_by_a_later_w
 
     assert client.removed
     assert not list((project_root / "deals").rglob("state.json"))
+    assert not state_file.parent.exists()   # CG623-16: a refused write must not recreate the empty dated folder
 
 
 def test_a_default_resume_with_both_scores_given_refuses_when_the_deal_vanishes_before_the_first_checkpoint(
@@ -3625,8 +3626,10 @@ def test_a_review_created_by_start_review_that_vanishes_before_the_first_checkpo
 
     def start_then_delete(*args, **kwargs):
         started = real_start(*args, **kwargs)
-        newest = max((project_root / "deals").rglob("state.json"), key=lambda f: f.stat().st_mtime)
-        shutil.rmtree(newest.parent)
+        # The folder this very call created, not "the newest one": two state files exist here (PX623-117 / CG623-17).
+        created = state_path("Example Co", "Term Loan", date_str=kwargs["date_str"])
+        assert os.path.isfile(created)
+        shutil.rmtree(os.path.dirname(created))
         return started
 
     monkeypatch.setattr(orchestrator, "start_review", start_then_delete)
@@ -3889,3 +3892,30 @@ def test_a_stress_only_run_names_an_unknown_stored_raw_name_and_still_computes(p
     err = capsys.readouterr().err
     assert err.count("cost_of_goods_sold") == 1 and "FY+1" in err
     assert read_state("Acme Corp", "Fleet Loan")["downside_case"]["ratios"]["FY+1"]["dscr"] is not None
+
+
+def test_a_deal_that_vanishes_between_the_recorded_input_read_and_the_existence_check_is_not_recreated(
+        project_root, monkeypatch):
+    """CG623-15: the existence snapshot is taken before the recorded PD/LGD are read, so a resume with both scores
+    given still refuses when the review disappears right after that read."""
+    import shutil
+    import orchestrator
+
+    write_state("Example Co", "Term Loan", inputs={"pd": "4.50%", "lgd": "LGD 6 (45%)", "experian_score": 41},
+                prior_review_date="2025-01-01")
+    state_file = next((project_root / "deals").rglob("state.json"))
+    real_resolve = orchestrator._resolve_pd_lgd_inputs
+
+    def resolve_then_delete(*args, **kwargs):
+        result = real_resolve(*args, **kwargs)
+        shutil.rmtree(state_file.parent)
+        return result
+
+    monkeypatch.setattr(orchestrator, "_resolve_pd_lgd_inputs", resolve_then_delete)
+
+    with pytest.raises(StateError, match="removed after it was found"):
+        run_pipeline("Example Co", "Term Loan", "4.50%", "LGD 6 (45%)", "corporate_credit",
+                     client=MockClient([_compliant_draft(), _approved_json()]))
+
+    monkeypatch.undo()
+    assert not state_file.parent.exists()

@@ -1774,6 +1774,7 @@ def write_state(
 
     date_str = _resolve_date_str(company, proposal, date_str=date_str, base_dir=base_dir, new_review=new_review)
     path = state_path(company, proposal, date_str=date_str, base_dir=base_dir)
+    _refuse_if_vanished(path, require_existing)   # before creating the folder, so a refusal leaves nothing behind
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     with _FileLock(path):
@@ -1784,6 +1785,14 @@ def write_state(
             return _merge_and_write(path, company, proposal, date_str, base_dir, fields)
         return _merge_and_write(path, company, proposal, date_str, base_dir, fields,
                                 merge_inputs=merge_inputs, expect_inputs=expect_inputs)
+
+
+def _refuse_if_vanished(path: str, require_existing: bool) -> None:
+    """The `require_existing` refusal made before any folder is created (CG623-16); the same check is repeated under
+    the lock, because a state can still vanish between this call and the lock."""
+    if require_existing and not os.path.isfile(path):
+        raise InputsChangedError(
+            "the review being resumed was removed after it was found; nothing was written. Rerun the command.")
 
 
 def _check_schema_version_is_writable(recorded: object, path: str) -> None:
@@ -1916,6 +1925,7 @@ def append_review_trail(
         date_str = sanitize_path_component(date_str, "date_str")
     date_str = _resolve_date_str(company, proposal, date_str=date_str, base_dir=base_dir)
     path = state_path(company, proposal, date_str=date_str, base_dir=base_dir)
+    _refuse_if_vanished(path, require_existing)
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     # The read (existing trail) and the write must happen under the *same*

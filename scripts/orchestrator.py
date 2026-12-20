@@ -666,6 +666,10 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
     explicit_risk_inputs = {
         key: value for key, value in (("pd", pd_score), ("lgd", lgd_score)) if value is not None
     }
+    new_state_file = state_path(company, proposal, date_str=date_str)
+    # The existence snapshot is taken BEFORE the recorded PD/LGD are read, so a review that disappears right after that
+    # read (the gap the later check cannot see) is still required at the first checkpoint (CG623-15).
+    state_exists = os.path.isfile(new_state_file)
     try:
         pd_score, lgd_score = _resolve_pd_lgd_inputs(
             company, proposal, pd_score, lgd_score, new_review=new_review, date_str=date_str,
@@ -678,11 +682,9 @@ def run_pipeline(company, proposal, pd_score, lgd_score, deal_type,
         print(f"warning: {near_match_note}. Continuing with current behaviour.", file=sys.stderr)
     resolved_risk_inputs = {"pd": pd_score, "lgd": lgd_score}
     relied_on_risk_inputs = {k: v for k, v in resolved_risk_inputs.items() if k not in explicit_risk_inputs}
-    new_state_file = state_path(company, proposal, date_str=date_str)
-    # One existence check decides both the refusal and the start, so the folder cannot vanish between two checks and
-    # be recreated empty on top of a fallback that was relied on (PX623-114 / CG623-11).
-    state_exists = os.path.isfile(new_state_file)
-    if new_review and relied_on_risk_inputs and not state_exists:
+    # The snapshot above decides the start and the guard; this second look only gives the earlier, clearer refusal when
+    # a review whose fallback scores were relied on has gone (PX623-114 / CG623-11).
+    if new_review and relied_on_risk_inputs and not os.path.isfile(new_state_file):
         # The scores were read from today's existing review, which has since vanished: never start a new empty record
         # on top of a fallback that was relied on (PX623-113 / CG623-10).
         raise InputsChangedError(

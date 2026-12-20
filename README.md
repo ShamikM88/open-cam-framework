@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/branding/opencam-logo-dark.png">
+    <img src="docs/assets/branding/opencam-logo-light.png" alt="OpenCAM: Credit Assessment Memorandum framework" width="280">
+  </picture>
+</p>
+
 # OpenCAM Framework
 
 [![CI](https://github.com/ShamikM88/open-cam-framework/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ShamikM88/open-cam-framework/actions/workflows/ci.yml)

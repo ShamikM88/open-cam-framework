@@ -4816,3 +4816,29 @@ def test_record_entity_record_names_the_unknown_keys_of_both_raw_stores_in_one_e
     assert "multi_period_financials / FY-1" in message and "cost_of_goods_sold" in message
     assert "analyst_supplied_financials / FY-Current" in message and "admin_expense" in message
     assert message.count("nothing was written") == 1 and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("writer", ["write_state", "append_review_trail"])
+def test_require_existing_is_rechecked_under_the_lock_when_the_early_check_is_passed(tmp_path, monkeypatch, writer):
+    """CG623-16: the early refusal runs before the folder is created; the same check under the lock still refuses
+    a state that vanishes between the two."""
+    monkeypatch.setattr(state_manager, "_refuse_if_vanished", lambda path, require_existing: None)
+    kwargs = {"verdict": "APPROVED"} if writer == "append_review_trail" else {}
+
+    with pytest.raises(state_manager.InputsChangedError, match="removed after it was found"):
+        getattr(state_manager, writer)("Gone Co", "Gone Loan", date_str="2026-01-01", base_dir=str(tmp_path),
+                                       require_existing=True, **kwargs)
+
+    assert not (tmp_path / "deals" / "Gone Co" / "Gone Loan_2026-01-01" / "state.json").exists()
+
+
+@pytest.mark.parametrize("writer", ["write_state", "append_review_trail"])
+def test_require_existing_refuses_before_creating_any_folder(tmp_path, writer):
+    """CG623-16: a refused guarded write leaves no empty dated folder behind."""
+    kwargs = {"verdict": "APPROVED"} if writer == "append_review_trail" else {}
+
+    with pytest.raises(state_manager.InputsChangedError, match="removed after it was found"):
+        getattr(state_manager, writer)("Gone Co", "Gone Loan", date_str="2026-01-01", base_dir=str(tmp_path),
+                                       require_existing=True, **kwargs)
+
+    assert not (tmp_path / "deals").exists() or not list((tmp_path / "deals").rglob("*"))

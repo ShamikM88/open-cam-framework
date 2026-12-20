@@ -341,7 +341,7 @@ _ASSET_CLASS_LABEL_MAX = 80
 # Unicode version the running Python carries (CG622-8).
 _DEFAULT_IGNORABLE = frozenset(
     {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0, 0x13441, 0x13442}
-    | set(range(0x180B, 0x1811)) | set(range(0xFE00, 0xFE10)) | set(range(0xE0100, 0xE01F0))
+    | set(range(0x180B, 0x1810)) | set(range(0xFE00, 0xFE10)) | set(range(0xE0100, 0xE01F0))
 )
 
 
@@ -488,9 +488,12 @@ def _evaluate_security(
             cleaned = "".join(
                 ch if (ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF) else " " for ch in asset_class
             )
-            cleaned = " ".join(cleaned.split())[:_ASSET_CLASS_LABEL_MAX]
-            if cleaned and _has_visible_character(cleaned):
-                return cleaned
+            cleaned = " ".join(cleaned.split())
+            # Visibility is judged on the whole text and the label starts at its first drawing character, so visible text
+            # that follows a long run of blank-looking characters is not lost to the length cap (CG622-12).
+            start = next((i for i, ch in enumerate(cleaned) if _has_visible_character(ch)), None)
+            if start is not None:
+                return cleaned[start:start + _ASSET_CLASS_LABEL_MAX]
         return "not recorded"
 
     for position, asset in enumerate(collateral_entries, start=1):

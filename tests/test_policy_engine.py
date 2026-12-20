@@ -2585,3 +2585,35 @@ def test_a_braille_blank_id_is_unidentified_but_a_visible_braille_character_is_a
         "security_package": [{"secures_asset_id": "⠁", "perfection_status": "Perfected", "ranking": "First"}],
     }
     assert evaluate_deal_policy(visible)["security_gaps"] == []
+
+
+def test_a_mongolian_digit_zero_id_is_a_usable_id_but_the_mongolian_selectors_are_not():
+    """U+1810 MONGOLIAN DIGIT ZERO is a visible digit; U+180B to U+180F draw nothing (CG622-11 / PX622-109).
+
+    Rule: R-POL-022
+    """
+    usable = {
+        "collateral": [{"asset_id": "\u1810", "asset_class": "Trucks"}],
+        "security_package": [{"secures_asset_id": "\u1810", "perfection_status": "Perfected", "ranking": "First"}],
+    }
+    assert evaluate_deal_policy(usable)["security_gaps"] == []
+    for blank in ("\u180b", "\u180e", "\u180f"):
+        unusable = {
+            "collateral": [{"asset_id": blank, "asset_class": "Trucks"}],
+            "security_package": [{"secures_asset_id": blank, "perfection_status": "Perfected", "ranking": "First"}],
+        }
+        assert [gap.split(":")[0] for gap in evaluate_deal_policy(unusable)["security_gaps"]] == [
+            "Unidentified Collateral Asset", "Unidentified Security Charge"]
+
+
+def test_visible_label_text_after_a_long_run_of_blank_characters_is_still_reported():
+    """The label is checked for visibility before it is shortened, so 85 blanks then 'Trucks' reads 'Trucks'
+    (CG622-12 / PX622-110).
+
+    Rule: R-POL-022
+    """
+    state = {"collateral": [{"asset_class": "\u2800" * 85 + "Trucks"}], "security_package": []}
+
+    gaps = evaluate_deal_policy(state)["security_gaps"]
+
+    assert gaps and "asset class: Trucks" in gaps[0]

@@ -185,10 +185,10 @@ The UTF-8 file has one `periods` object. Each historical period repeats the B2a 
 
 The calculator copies each period's file entry into `input` and mirrors its `journals`. Its `input_digest` binds
 the canonical input; the calculation fingerprint binds that digest, the B2a fingerprint and participants' legal
-identities. `computed` holds flat `financials` and `ratios` (finite numbers or `null`), `adjusted_raw` and `rounded_figures` (the names of every stored money figure whose exact decimal total a JSON number cannot hold, so it is stored rounded; the evaluation itself stayed exact), applied
+identities. `computed` holds flat `financials` and `ratios` (finite numbers or `null`), `adjusted_raw` and `rounded_figures` (the names of the stored money figures whose exact decimal total a JSON number cannot hold, so each is stored rounded; the evaluation itself stayed exact; a figure that is withheld or not stored is never named), applied
 and refused journals, `participant_table`, `withheld` reasons, label and limitations, debt and cash details,
 the supported-debt memo and the evidence disclosures. A participant whose recorded cash is `null` has `null` cash in `participant_table` (unavailable, shown as N/A), never zero. The amount format is JSON numbers representable without
-decimal rounding in state. Schema remains `1.3.0`.
+decimal rounding in state. Schema remains `1.3.0`. A state holding a number that binary floating point would round is refused by `read_state()`, so no writer, export or summary can show or save a silently rounded figure (the aggregation freshness check is the one reader that reports it as stale instead). A record from a pre-release build that carries `adjusted_raw_rounded` is refused with an instruction to recompute the period; it is not migrated, because that build was never released.
 
 **Recompute on read:** a read of a state that carries an aggregation also checks the stored numbers on the same exact terms as the calculation; a hand-edited number that binary floating point would round makes `aggregation_period_status()` report `stale` with the precision reason instead of recomputing from the rounded value. `aggregation_period_status()` validates the live scope and fingerprints, checks the
 cheap `output_digest` (computed figures bound to the calculation fingerprint), then compares the entire

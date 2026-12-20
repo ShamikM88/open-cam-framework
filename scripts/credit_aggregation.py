@@ -803,7 +803,8 @@ def _record_aggregation(
         )
     with _FileLock(path):
         state = read_state(company, proposal, date_str=record_date, base_dir=base_dir,
-                           keys=STATE_KEYS_READ, exact_numbers=calculate)
+                           keys=STATE_KEYS_READ, exact_numbers=calculate,
+                           tolerate_precision_problem=not calculate)
         if state is None:
             raise AggregationError(
                 f"Refusing to record credit_aggregation: state.json at {path!r} no longer exists; "

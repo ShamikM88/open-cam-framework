@@ -873,5 +873,32 @@ def test_a_money_total_that_rounds_is_named_even_when_every_line_is_exact(tmp_pa
     _state_file(tmp_path).write_text(json.dumps(state), encoding="utf-8")
     calculate(tmp_path, file)
     named = _read_full(tmp_path)["credit_aggregation"][P]["computed"]["rounded_figures"]
-    assert "financials.total_debt" in named and "debt_before.total_debt" in named
+    assert "financials.total_debt" in named and "debt_before" in named
+    assert "debt_before.ebitda" not in named      # CG628-21: only figures that are really stored are named
     assert not any(name.startswith("adjusted_raw.") for name in named if name.endswith("_debt"))
+
+
+def test_the_per_line_after_figure_is_named_when_its_adjusted_line_rounds(tmp_path):
+    # CG628-20: debt_lines[*].after is the same exact total as the adjusted line it mirrors.
+    file = seed(tmp_path)
+    state = _read_full(tmp_path)
+    state["entity_records"][O]["multi_period_financials"][P]["long_term_debt"] = 8999999999999990
+    state["entity_records"][H]["multi_period_financials"][P]["long_term_debt"] = 0.1
+    _state_file(tmp_path).write_text(json.dumps(state), encoding="utf-8")
+    calculate(tmp_path, file)
+    named = _read_full(tmp_path)["credit_aggregation"][P]["computed"]["rounded_figures"]
+    assert "adjusted_raw.long_term_debt" in named and "debt_lines.long_term_debt.after" in named
+
+
+def test_a_withheld_participant_ebitda_is_not_named_as_rounded(tmp_path):
+    # CG628-21 / PX628-126: a figure that is withheld (stored as null) is not a stored figure, so it is never named.
+    file = seed(tmp_path)
+    file["periods"][P]["attestations"][B]["ebitda_intragroup"] = "not_offset"
+    state = _read_full(tmp_path)
+    state["entity_records"][O]["multi_period_financials"][P].update(
+        {"revenue": 8999999999999990, "cost_of_sales": 0, "admin_expenses": 0.1})
+    _state_file(tmp_path).write_text(json.dumps(state), encoding="utf-8")
+    calculate(tmp_path, file)
+    c = _read_full(tmp_path)["credit_aggregation"][P]["computed"]
+    assert all(row["ebitda"] is None for row in c["participant_table"])
+    assert not any(name.endswith(".ebitda") for name in c["rounded_figures"])

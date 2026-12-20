@@ -367,6 +367,9 @@ def computed_figures_problem(computed: object) -> str | None:
         return 'must be an object with "financials" and "ratios" objects'
     extras = set(computed) - {"financials", "ratios", "output_digest"}
     unexpected = sorted(extras - _AGGREGATION_COMPUTED_EXTRAS.keys())
+    if "adjusted_raw_rounded" in unexpected:
+        return ("was recorded by a pre-release build (it carries `adjusted_raw_rounded`, now `rounded_figures`); "
+                "recompute the credit aggregation for this period")
     if unexpected:
         return "has unexpected key(s): " + ", ".join(repr(key) for key in unexpected)
     digest = computed.get("output_digest")
@@ -1698,9 +1701,14 @@ def state_path(
 def read_state(
     company: str, proposal: str, date_str: str | None = None, base_dir: str | os.PathLike[str] | None = None, new_review: bool = False,
     keys: Iterable[str] | dict[str, str] | None = (),
-    exact_numbers: bool = False,
+    exact_numbers: bool = False, tolerate_precision_problem: bool = False,
 ) -> dict[str, Any] | None:
     """Return the parsed state.json dict for this deal, or None if it doesn't exist yet.
+
+    A state with a recorded credit aggregation that holds a number binary floating point would round is refused
+    (`StateShapeError`), so no reader, writer or export can show or save a silently rounded figure (CG628-16,
+    CG628-19, CG628-23). `tolerate_precision_problem=True` is for the one caller that reports it instead (the
+    aggregation freshness check): the problem is then left under a private key and never written back.
 
     `exact_numbers=True` refuses a number token that binary floating point would round (a hand-edited
     `20.000000000000001`), for a caller that matches amounts exactly (the credit-aggregation calculation, issue #472).
@@ -1755,13 +1763,15 @@ def read_state(
     validate_state(state, keys=keys, path=path)
     state.setdefault("schema_version", LEGACY_SCHEMA_VERSION)
     if not exact_numbers and isinstance(state.get("credit_aggregation"), dict):
-        # A deal with a recorded aggregation is read on the same exact-number terms as the calculation: a hand-edited
-        # number that binary floating point would round does not stop the read, but it is recorded under a private key
-        # so the freshness check withholds the figures instead of recomputing from a silently rounded input
-        # (PX628-124). The key appears only when such a number is present and is never written back.
+        # A deal with a recorded aggregation is read on the same exact-number terms as the calculation. A hand-edited
+        # number that binary floating point would round is refused, or, for the freshness check only, recorded under
+        # a private key so it withholds the figures instead of recomputing from a rounded input (PX628-124).
         try:
             json.loads(text, parse_float=_exact_json_float)
         except ValueError as exc:
+            if not tolerate_precision_problem:
+                raise StateShapeError(
+                    f"state.json at {path} contains {exc}. Correct the number by hand; nothing was changed.") from exc
             state[NUMERIC_PRECISION_PROBLEM_KEY] = str(exc)
     return state
 
@@ -1850,11 +1860,6 @@ def _merge_and_write(
     to acquire a lock its own caller is already holding).
     """
     state = read_state(company, proposal, date_str=date_str, base_dir=base_dir) or {}
-    # The private read-time marker is never stored. A number the read would have rounded is refused here, so an
-    # unrelated write cannot reserialize it rounded (CG628-16).
-    precision_problem = state.pop(NUMERIC_PRECISION_PROBLEM_KEY, None)
-    if precision_problem is not None:
-        raise StateShapeError(f"Refusing to write state.json: {precision_problem}. Correct the number; no state was changed.")
     # No file yet (state == {}) has no version either; that is a fresh deal, not a malformed one. An existing file's
     # missing key already reads back as LEGACY_SCHEMA_VERSION; an explicit null stays None and is refused below.
     _check_schema_version_is_writable(state.get("schema_version", LEGACY_SCHEMA_VERSION), path)
@@ -1957,12 +1962,6 @@ def export_reviewer_view(company: str, proposal: str, base_dir: str | os.PathLik
         raise StateShapeError(
             f"Cannot export the Reviewer view: no state.json exists at {source_path}; nothing was written.")
 
-    # A number the read would have rounded is refused here too: the reviewer view must never carry it rounded, or the
-    # private marker (CG628-19).
-    precision_problem = state.pop(NUMERIC_PRECISION_PROBLEM_KEY, None)
-    if precision_problem is not None:
-        raise StateShapeError(
-            f"Cannot export the Reviewer view: {precision_problem}. Correct the number; nothing was written.")
     validate_state(state, path=source_path)
     _check_schema_version_is_writable(state.get("schema_version", LEGACY_SCHEMA_VERSION), source_path)
 
